@@ -19,7 +19,7 @@ import com.optiportal.OptiPortal;
 public class UpdateChecker {
 
     private final OptiPortal plugin;
-    private static final String GITHUB_API_URL = "https://api.github.com/repos/cpl/optiportal/releases/latest";
+    private static final String GITHUB_API_URL = "https://api.github.com/repos/CplConundrum/OptiPortal/releases/latest";
     private static final String PLUGIN_NAME = "OptiPortal";
 
     public UpdateChecker(OptiPortal plugin) {
@@ -50,7 +50,7 @@ public class UpdateChecker {
         if (isVersionNewer(currentVersion, latestVersion)) {
             plugin.getLogger().at(Level.INFO).log("[OptiPortal] A new version is available: " + latestVersion);
             plugin.getLogger().at(Level.INFO).log("[OptiPortal] Current version: " + currentVersion);
-            plugin.getLogger().at(Level.INFO).log("[OptiPortal] Download at: https://github.com/cpl/optiportal/releases/latest");
+            plugin.getLogger().at(Level.INFO).log("[OptiPortal] Download at: https://github.com/CplConundrum/OptiPortal/releases/latest");
         }
     }
 
