@@ -29,9 +29,16 @@ class TeleportInterceptorOffThreadPollTest {
         // HytaleServerConfig -> DefaultPlayerStorageProvider ->
         // DiskPlayerStorageProvider -> Constants) reads
         // Options.getOptionSet(), which is null unless the server's
-        // CLI-parse step has run. Mirror that step with empty args so any
-        // engine class the test JVM loads can initialize (all options
-        // false; the help/version/unknown-arg side branches are not reached).
+        // CLI-parse step has run. Mirror that step with empty args (all
+        // options false; the help/version/unknown-arg side branches are not
+        // reached). Guarantee scope (fix cycle 2026-12-11): this covers only
+        // engine classes whose clinit runs AFTER this class's clinit — under
+        // an adverse surefire order in the reused fork (no runOrder pin in
+        // the pom), a chain class initialized first would still fail.
+        // Currently vacuous: no other test class loads the statics chain.
+        // If a future engine-touching test class appears, hoist this parse
+        // into a shared bootstrap loaded first by every engine-touching
+        // class.
         try {
             com.hypixel.hytale.server.core.Options.parse(new String[0]);
         } catch (java.io.IOException e) {
@@ -61,12 +68,18 @@ class TeleportInterceptorOffThreadPollTest {
      * WorldMapTracker, which requires a booted HytaleServer instance
      * (HytaleServer.get().getEventBus()) — impossible in a bare test JVM
      * (the server constructor spawns threads and loads config from disk).
-     * Every path under test passes the ref ONLY to the overridden seams
-     * (ensureTrackedWorld / trackedWorldNameFor / readTeleportRecordConcurrent;
-     * the sole production deref of PlayerRef internals — getComponentConcurrent —
-     * lives in the last one), and all bookkeeping is keyed by the map's UUID,
-     * so a constructor-bypassed instance (all fields null) is sufficient and
-     * never touched. Objenesis-style allocation via theUnsafe.
+     * Every path under test passes the ref ONLY to the three overridden
+     * seams (ensureTrackedWorld / trackedWorldNameFor /
+     * readTeleportRecordConcurrent), and all bookkeeping is keyed by the
+     * map's UUID, so a constructor-bypassed instance (all fields null) is
+     * sufficient for the tested paths. Objenesis-style allocation via
+     * theUnsafe. The overrides MUST stay in place (fix cycle 2026-12-11 —
+     * the prior comment's "sole production deref" claim was false): the
+     * production bodies of ensureTrackedWorld / trackedWorldNameFor also
+     * consume the ref — WorldRegistry.getWorldForPlayer derefs
+     * playerRef.getWorldUuid() (TeleportInterceptor.java:585/:593 ->
+     * WorldRegistry.java:133), where a hollow ref returns null and
+     * silently falls through to getAnyWorld().
      */
     private static PlayerRef hollowPlayerRef() {
         try {

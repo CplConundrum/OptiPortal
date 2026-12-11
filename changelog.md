@@ -7,11 +7,11 @@
 **Works with Hytale 0.8.1**
 
 - **Updated for the new game version**: this release targets Hytale 0.8.1 - if your server runs 0.8.1, this is the version you need. The mod now tells the server exactly which version it was built for, so a future server update will visibly flag the mod as outdated instead of silently running against a version it was never tested on.
-- **Same behavior, same settings, same data**: this is a compatibility port. One internal detail changed because the game reorganized where it stores environment data: the "how varied is this chunk's environment" input the mod uses to rank chunks now reads the game's new per-section environment storage (the old API was removed by the update). Scores behave the same as before.
+- **Same settings, same data, same behavior where it counts**: this is a compatibility port. One internal detail changed because the game reorganized where it stores environment data: the "how varied is this chunk's environment" input the mod uses to rank chunks now reads the game's new per-section environment storage (the old API was removed by the update). For a fully loaded chunk the ranking input matches the old behavior; a chunk whose sections are only partially loaded, or whose environment data is missing, can rank differently in either direction - the old storage answered all-or-nothing while the new one answers with whatever is present. The automated suite pins the new read's contract; the live-server play testing named below is the parity evidence.
 
 **Verified**
 
-- The full automated test suite (121 checks) passes against the real 0.8.1 server library, and the packaged mod was verified to leak no game-engine classes. Live-server play testing is the next step before a release is cut.
+- The full automated test suite (126 checks) passes against the real 0.8.1 server library, and the packaged mod was verified to leak no game-engine classes. Live-server play testing is the next step before a release is cut.
 
 ---
 

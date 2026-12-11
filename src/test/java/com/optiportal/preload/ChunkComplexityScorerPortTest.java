@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import com.hypixel.hytale.common.collection.Flags;
 import com.hypixel.hytale.server.core.universe.world.chunk.ChunkFlag;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 
 /**
@@ -17,7 +18,7 @@ import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
  * to 0.3125 / 0.25 / 0.1875 / 0.125).
  *
  * <p>Follows the suite convention of no booted World: real engine value
- * classes (WorldChunk / BlockChunk / ChunkStore) are used directly — the
+ * classes (WorldChunk / ChunkStore / EnvironmentSection) are used directly — the
  * ChunkStore constructor is world-agnostic (verified in bytecode: it only
  * stores the field and returns), so a fresh store is a valid null-safe
  * fixture. Engine-level behavior (a genuinely loaded section producing
@@ -126,5 +127,95 @@ class ChunkComplexityScorerPortTest {
         assertEquals(37.0 / 1024.0, ChunkComplexityScorer.estimateRamMBFromInputs(10, 3, 8.0), 1e-9);
         // Zero-activity chunk: base only.
         assertEquals(8.0 / 1024.0, ChunkComplexityScorer.estimateRamMBFromInputs(0, 0, 8.0), 1e-9);
+    }
+
+    // --- Env-union seam (fix cycle 2026-12-11, battery F2): the production
+    // env walk's contract, pinned with fabricated sections. Why reflection:
+    // every public mutator (setUniform / setColumn / set / setRange) asserts
+    // isKnownEnvironmentId against Environment.getAssetMap(), which needs a
+    // booted environment system — and surefire runs with assertions enabled,
+    // so the mutators throw AssertionError in a bare JVM. The fixtures
+    // therefore bypass the mutators: they build a State with the engine's own
+    // State.uniform(int) factory (a package-private static on the record —
+    // bytecode-verified asset-map-free: new State(new int[]{id}, null, null,
+    // null, null)) and set EnvironmentSection's private `state` field via
+    // reflection (classpath classes, so setAccessible is unrestricted). The
+    // seam under test calls the REAL readColumnRuns -> ColumnRuns chain —
+    // engine-contract coverage, not a mock. ---
+
+    private static Object uniformState(int envId) throws Exception {
+        Class<?> stateCls = Class.forName(
+                "com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection$State");
+        java.lang.reflect.Method uniform = stateCls.getDeclaredMethod("uniform", int.class);
+        uniform.setAccessible(true);
+        return uniform.invoke(null, envId);
+    }
+
+    private static EnvironmentSection sectionWithUniformEnv(int envId) throws Exception {
+        EnvironmentSection section = new EnvironmentSection();
+        java.lang.reflect.Field stateField =
+                EnvironmentSection.class.getDeclaredField("state");
+        stateField.setAccessible(true);
+        stateField.set(section, uniformState(envId));
+        return section;
+    }
+
+    @Test
+    void envScoreUnionTwoDistinctIdsScoresQuarter() throws Exception {
+        // {0, 5} across two sections -> 2 distinct -> (2-1)/4 = 0.25.
+        // RED-under-mutation legs: M1 (divisor/offset flip) and M2
+        // (first-section-only walk) — see the fix-cycle report.
+        java.util.List<EnvironmentSection> sections = java.util.List.of(
+                new EnvironmentSection(),
+                sectionWithUniformEnv(5));
+        assertEquals(0.25f, ChunkComplexityScorer.envScoreFromSections(sections), 1e-6f);
+    }
+
+    @Test
+    void envScoreUnionThreeDistinctIdsScoresHalf() throws Exception {
+        // {0, 5, 7} -> (3-1)/4 = 0.5. Pins that the union SPANS sections:
+        // a first-section-only walk scores 0.0 here (M2 leg).
+        java.util.List<EnvironmentSection> sections = java.util.List.of(
+                new EnvironmentSection(),
+                sectionWithUniformEnv(5),
+                sectionWithUniformEnv(7));
+        assertEquals(0.5f, ChunkComplexityScorer.envScoreFromSections(sections), 1e-6f);
+    }
+
+    @Test
+    void envScoreNullAndEmptySectionListScoreZero() {
+        // The guard (M3 leg): nothing resolved -> 0.0, never (0-1)/4 = -0.25.
+        assertEquals(0.0f, ChunkComplexityScorer.envScoreFromSections(null), 1e-6f);
+        assertEquals(0.0f, ChunkComplexityScorer.envScoreFromSections(
+                java.util.List.of()), 1e-6f);
+    }
+
+    @Test
+    void envScoreClampsAtFiveDistinctIds() throws Exception {
+        // {0,5,7,9,11} -> (5-1)/4 = 1.0 exactly at the ceiling; a sixth
+        // distinct id must not exceed it (the Math.min clamp). M2 leg:
+        // first-section-only collapses the union to {0} -> 0.0.
+        java.util.List<EnvironmentSection> five = new java.util.ArrayList<>();
+        five.add(new EnvironmentSection());
+        for (int id : new int[]{5, 7, 9, 11}) five.add(sectionWithUniformEnv(id));
+        assertEquals(1.0f, ChunkComplexityScorer.envScoreFromSections(five), 1e-6f);
+        five.add(sectionWithUniformEnv(13));
+        assertEquals(1.0f, ChunkComplexityScorer.envScoreFromSections(five), 1e-6f);
+    }
+
+    @Test
+    void envScoreUniformNoArgSectionIsSingleRunIdZero() {
+        // Contract pin (GREEN-only coverage leg): the no-arg ctor's
+        // uniform-0 state reports exactly one run through the REAL
+        // readColumnRuns — bind(s, 0, 1), count 1, id = palette[0] = 0.
+        // This is the columnStart==null branch of readColumnRuns; the
+        // union of one distinct id maps to 0.0.
+        EnvironmentSection section = new EnvironmentSection();
+        EnvironmentSection.ColumnRuns runs = new EnvironmentSection.ColumnRuns();
+        section.readColumnRuns(0, 0, runs);
+        assertEquals(1, runs.getCount());
+        assertEquals(0, runs.getEnvironmentId(0));
+        assertEquals(0.0f, ChunkComplexityScorer.envScoreFromSections(
+                java.util.List.of(section)), 1e-6f);
     }
 }

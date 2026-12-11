@@ -18,7 +18,7 @@ Core characteristics:
 - chunk ownership and cache tiers are tracked
 - WARM / HOT / COLD zone concepts are central
 - storage and metrics are integrated into preload flows
-- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public; `main` tracks this tree — v1.3.1, the 0.8.1 port)
+- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public; `main` @ 508b25d — the pre-port baseline; this tree carries v1.3.1 + the 2026-12-11 fix cycle, pending push)
 
 ---
 
@@ -40,6 +40,15 @@ Overall state:
   per-section `EnvironmentSection.readColumnRuns`; the scorer takes the owning `ChunkStore` as an
   explicit parameter (`WorldChunk.getReference()` removed); manifest `ServerVersion` is now an
   exact SemverRange pin `=0.8.1` (the old date-revision shape was a legacy wildcard, never exact)
+- Fix cycle 2026-12-11 (goldfish battery verdict TRADEOFFS -> conditional SHIP): changelog
+  parity claim qualified (bidirectional divergence), census label corrected (4 errors, both
+  invocations recorded), phantom citations replaced, canonical-repo line above reworded,
+  scorer hoisted to a single section-map snapshot, env-union extracted to the
+  `envScoreFromSections` seam + 5 mutation-proven discriminating tests, dead local Gradle-CI
+  artifact deleted (untracked; `.github/` is gitignored - the repo has no CI workflow);
+  gate 126/126. "Gate #22" = the repo's standing label for `mvn clean package`
+  (BUILD SUCCESS + surefire counts); receipts live in the local (gitignored) review folder.
+  Residuals carried: pre-port env-input liveness; live play test before the release tag.
 
 Current assessment:
 

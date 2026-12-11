@@ -6,6 +6,8 @@ OptiPortal manages zones through `HOT`, `WARM`, and `COLD` cache tiers, persists
 
 Built for Hytale 0.8.1 (server-version pin `=0.8.1`; engine revision `9f0ea13d5`).
 
+Building: the engine jar (`libs/HytaleServer.jar`, gitignored) comes from the Hytale 0.8.1 server distribution - the verified copy is md5 `8bcd52f74c6de544149a4ede041f9fd2`. Install it locally with `mvn install:install-file -Dfile=libs/HytaleServer.jar -DgroupId=com.hypixel.hytale -DartifactId=hytale-server -Dversion=local -Dpackaging=jar`, then `mvn clean package` (the 126-check gate).
+
 ## What It Does
 
 - Preloads destination chunks before portal travel completes

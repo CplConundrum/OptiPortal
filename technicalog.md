@@ -20,8 +20,9 @@ mirror the version numbers in `changelog.md`.
 The 0.8.1 engine jar removed two APIs the mod used and settled the plugin-manifest
 version contract:
 1. `BlockChunk.readEnvironmentRuns` + nested `EnvironmentRunCursor` were removed
-   (the 0.7.7 port map's deprecation watch flagged them as the first removal
-   candidate). Environment data now lives in the per-vertical-section
+   (the pre-0.7.7 engine jar already carried a [removal]-class deprecation on
+   readEnvironmentRuns - javac emits "[removal] ... deprecated and marked for removal"
+   against that jar; battery receipt: census2/javac-non077.txt). Environment data now lives in the per-vertical-section
    `EnvironmentSection` component (the engine's `ChunkSystems$MigrateEnvironmentChunk`
    slices the legacy per-chunk `EnvironmentChunk` into 10 sections).
 2. `WorldChunk.getReference()`/`setReference()` were removed - the chunk no longer
@@ -42,7 +43,14 @@ version contract:
   `EnvironmentSection.readColumnRuns` per section ref via
   `getStore().getComponentConcurrent` (thread-safe, same shape as the BlockSection
   ticking loop), unioning run IDs across the 5 sample columns; an `isEmpty()`
-  guard preserves the "component absent -> 0.0" semantics.
+  guard preserves the "component absent -> 0.0" semantics. The union covers only
+  sections resident at score time with the component present; the 0.7.7 read was
+  all-or-nothing over a fixed 10-slot array (a null slot threw and the scorer's
+  catch zeroed the whole env term), so partially-resident or mixed-component
+  chunks can score differently in EITHER direction - fully-loaded, migrated
+  chunks score as before. Pre-port env-input liveness (whether 0.7.7 populated
+  the array at runtime; both refresh paths were @Deprecated(forRemoval=true))
+  is UNRESOLVED - carried as residual R-3.
 - `EnhancedChunkPreloader.scoreAndRecord` passes `world.getChunkStore()` (a field
   getter, already the file's off-world-thread pattern) through
   `Cache.getOrComputeScore`/`getOrComputeRam`.
@@ -65,14 +73,69 @@ version contract:
   `Options.getOptionSet()`) initializes in the test JVM.
 
 **Verification:**
-- Gate #22: `mvn clean package` BUILD SUCCESS, 121/121 tests, 0 failures/errors.
-- Shade gate: 0 `org/joml/` and 0 `com/hypixel/` entries in the fat jar.
-- Manifest-pin probe: single-file `SemverProbe` run against the 0.8.1 jar
-  (`=0.8.1` -> COMPATIBLE vs 0.8.1; bare `0.8.1` -> PARSE FAILED, as documented).
-- Full compile census against the new jar: 8 errors, all in one file
-  (`ChunkComplexityScorer.java`), all resolved by this port; the rest of the 0.7.7
-  API surface (ChunkGrid accessors, `Store.getComponentConcurrent`,
-  `HeightmapColumn`, `BlockSection`, `HytaleLogManager`, org/joml x140) is intact.
+- Gate #22 (port gate): `mvn clean package` BUILD SUCCESS, 121/121 tests, 0 failures/errors.
+  "Gate #22" is this repo's standing label for the `mvn clean package` gate (BUILD SUCCESS
+  + surefire Tests run/Failures/Errors); its receipts are external by design (the engine
+  jar is gitignored).
+- Fix-cycle gate (2026-12-11): `mvn clean package` BUILD SUCCESS, 126/126 tests
+  (121 + 5 env-union seam tests), 0 failures/errors.
+- Shade gate: 0 `org/joml/` and 0 `com/hypixel/` entries in the fat jar (re-verified on
+  the fix-cycle rebuild, md5 `8768761237f5acfb206f4495ebc7fefc`).
+- Manifest-pin probe recipe (self-contained; replaces the phantom `SemverProbe`
+  citation - the probe source was never committed): compile a single-file class against
+  `libs/HytaleServer.jar` (md5 `8bcd52f74c6de544149a4ede041f9fd2`) that calls
+  `SemverRange.fromString(...)` then `PluginManifest.checkServerVersionCompatibility(range,
+  serverVersion)`. Expected matrix (verified against engine bytecode in both jars):
+  `=0.8.1` -> EQUAL comparator -> COMPATIBLE vs "0.8.1"; bare `0.8.1` ->
+  IllegalArgumentException (PARSE FAILED); `=0.8.1` vs "0.8.0"/"0.8.2"/"0.7.7"/"0.9.0"
+  -> INCOMPATIBLE (warning-only + outdated flag, never fatal).
+- Compile census against the new jar (CORRECTED 2026-12-11 fix cycle - the original
+  "8 errors" label did not reproduce under either invocation; both now recorded):
+  (1) single-file `javac -cp libs/HytaleServer.jar -d out <pre-port ChunkComplexityScorer.java
+  from git show 508b25d>` = 4 errors (lines 10, 132x2, 235); (2) whole-project
+  `mvn -o compile` of the base tree (git archive 508b25d mirror, maven-compiler-plugin
+  3.15.0) = 4 errors, same sites ([10,70] [132,25] [132,59] [235,36]). All in
+  `ChunkComplexityScorer.java`, all resolved by this port; the rest of the 0.7.7 API
+  surface (ChunkGrid accessors, `Store.getComponentConcurrent`, `HeightmapColumn`,
+  `BlockSection`, `HytaleLogManager`, org/joml x140) is intact.
+
+**Fix cycle (2026-12-11, goldfish battery verdict TRADEOFFS -> conditional SHIP):**
+- Battery provenance: 6 fresh-context personas + synthesizer, local 27B lane, sequential;
+  raw tally 0 blockers / 5 majors / 7 minors / 16 nits = 28 findings, all mapped in the
+  synthesizer traceability matrix (28/28, zero unmapped/extra/double-mapped). Audit
+  trail: local review folder `docs/reviews/goldfish-optiportal-081-port-20261211/`
+  (gitignored; frozen bundle, per-persona reports, parent-verification receipts,
+  synthesizer report).
+- Doc-honesty corrections (the verdict's should-fix-before-gate bucket): changelog parity
+  claim qualified (bidirectional divergence + deferral honesty); the compile-census label
+  above corrected to the reproducible 4-error output with both invocations recorded;
+  phantom artifact citations replaced with self-contained recipes/facts; wiki
+  canonical-repo line reworded to the honest pending-push state.
+- Code corrections: (1) `score()` now takes ONE `getLoadedSectionReferences` snapshot
+  shared by the ticking loop and the env walk (the port fetched it twice per call -
+  each fetch is a full read-locked scan of the section map); (2) the env-union walk was
+  extracted into the package-private seam `envScoreFromSections` (mirrors the
+  `scoreInputs` pattern) and pinned by 5 discriminating tests. Mutation battery: 3
+  single mutations (divisor/offset flip; first-section-only; guard removal) each turned
+  exactly their expected legs RED with the rest of the 15-test consumer set green, and
+  the scorer was restored byte-identical (md5 proven per leg). Coverage legs recorded
+  separately (GREEN-only by design): the uniform-section contract pin and the hoist.
+- Dead local CI artifact removed: `.github/workflows/build.yml` was UNTRACKED - `.github/`
+  is gitignored (.gitignore:38), the file was never committed, never pushed, and the repo
+  has no GitHub workflow. It ran `./gradlew shadowJar` against a Maven-only tree
+  (gradlew/gradlew.bat/build.gradle/settings.gradle all absent). Removed from the working
+  tree per the owner ruling default (2026-12-11, "Fix it"). RECORD CORRECTION: the
+  battery's F5 premise ("every push fails CI") assumed the file was tracked; it is not -
+  pushes never triggered it. Deletion stands as local-hygiene cleanup.
+- Residuals: R-1 (env-union test gap) CLOSED by the seam tests + mutation battery;
+  R-2 (double snapshot) CLOSED by the hoist; R-3 (pre-port env-input liveness) CARRIED
+  (resolution would not change any disposition); R-4 (dead CI) CLOSED by the removal.
+  Carried unproved: live-server behavior on 0.8.1, plan gates 4/5, partial-residency
+  reachability at first-score time - the release tag stays gated on live play testing
+  (changelog).
+- Targeted re-gate of this diff: pending (bundled authorization from the battery's
+  decision package; one re-gate, scope = the fix diff, prior majors as verify-closed
+  checklist).
 
 ## [1.3.0] - 2026-11-13
 

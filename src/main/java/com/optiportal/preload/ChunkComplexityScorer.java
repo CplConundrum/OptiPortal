@@ -67,12 +67,16 @@ public final class ChunkComplexityScorer {
             long index = chunk.getIndex();
 
             // --- Ticking blocks (per-section, non-destructive Copy getter) ---
-            // --- Section residency (resident section references) ---
+            // Section residency: ONE snapshot shared by the ticking loop and
+            // the env walk below (fix cycle 2026-12-11 — the port fetched
+            // getLoadedSectionReferences twice per score(); each fetch is a
+            // full read-locked scan of the section map, and under section
+            // churn the two inputs could reflect different residency states).
             int tickingBlocks = 0;
             int sectionCount = 0;
+            java.util.List<Ref<ChunkStore>> sectionRefs = null;
             try {
-                java.util.List<Ref<ChunkStore>> sectionRefs =
-                        store.getLoadedSectionReferences(cx, cz);
+                sectionRefs = store.getLoadedSectionReferences(cx, cz);
                 if (sectionRefs != null) {
                     sectionCount = sectionRefs.size();
                     for (Ref<ChunkStore> sectionRef : sectionRefs) {
@@ -126,34 +130,20 @@ public final class ChunkComplexityScorer {
 
             // --- Environment diversity (distinct environment IDs per sample column) ---
             // 0.8.1: environment lives in the per-section EnvironmentSection
-            // component (BlockChunk's run API was removed); walk the loaded
-            // sections, sample the 5 positions, and count DISTINCT IDs
-            // (diversity, not run length).
+            // component (BlockChunk's run API was removed); resolve the loaded
+            // sections' components and hand them to the env-union seam below.
             double envScore = 0.0;
             try {
-                java.util.List<Ref<ChunkStore>> envSectionRefs =
-                        store.getLoadedSectionReferences(cx, cz);
-                if (envSectionRefs != null) {
-                    Set<Integer> envIds = new HashSet<>(4);
-                    int[][] samplesXZ = {{0, 0}, {7, 7}, {15, 15}, {0, 15}, {15, 0}};
-                    for (Ref<ChunkStore> sectionRef : envSectionRefs) {
+                if (sectionRefs != null) {
+                    java.util.List<EnvironmentSection> envSections =
+                            new java.util.ArrayList<>();
+                    for (Ref<ChunkStore> sectionRef : sectionRefs) {
                         if (sectionRef == null || !sectionRef.isValid()) continue;
                         EnvironmentSection envSection = store.getStore().getComponentConcurrent(
                                 sectionRef, EnvironmentSection.getComponentType());
-                        if (envSection == null) continue;
-                        for (int[] s : samplesXZ) {
-                            EnvironmentSection.ColumnRuns runs =
-                                    new EnvironmentSection.ColumnRuns();
-                            envSection.readColumnRuns(s[0], s[1], runs);
-                            for (int r = 0; r < runs.getCount(); r++) {
-                                envIds.add(runs.getEnvironmentId(r));
-                            }
-                        }
+                        if (envSection != null) envSections.add(envSection);
                     }
-                    // 1 unique env → 0.0, 2 → 0.25, 3 → 0.5, 4 → 0.75, 5 → 1.0
-                    if (!envIds.isEmpty()) {
-                        envScore = Math.min(1.0, (envIds.size() - 1) / 4.0);
-                    }
+                    envScore = envScoreFromSections(envSections);
                 }
             } catch (Exception e) {
                 LOG.fine("[OptiPortal] ChunkComplexityScorer: env sample error: " + e.getMessage());
@@ -170,8 +160,8 @@ public final class ChunkComplexityScorer {
 
     /**
      * Weighted combination of the four scorer inputs. Package-private formula
-     * seam: testable without a booted engine store; {@link #score(WorldChunk)}
-     * feeds it the values read from the chunk's components.
+     * seam: testable without a booted engine store; {@link #score(WorldChunk, ChunkStore)}
+     * feeds it the values read from the chunk and its store.
      *
      * @param tickingBlocks  raw ticking-block count (clamped at MAX_TICKING_BLOCKS)
      * @param sectionCount   loaded section count (clamped at MAX_SECTIONS)
@@ -190,6 +180,42 @@ public final class ChunkComplexityScorer {
                         + WEIGHT_HEIGHT_VAR  * hScore
                         + WEIGHT_ENV_DENSITY * eScore;
         return (float) Math.min(1.0, Math.max(0.0, combined));
+    }
+
+    /**
+     * Environment-diversity seam (package-private, testable without a booted
+     * engine store — mirrors the {@link #scoreInputs} seam pattern): union of
+     * the per-section column-run environment IDs across the 5 sample columns,
+     * normalized. {@link #score(WorldChunk, ChunkStore)} resolves the loaded
+     * sections' components and feeds them to this seam.
+     *
+     * <p>Contract (pinned by ChunkComplexityScorerPortTest, env-union
+     * section): null/empty (or nothing-resolving) input -> 0.0; a uniform
+     * section reports exactly one run via readColumnRuns (bind(s, 0, 1),
+     * id = palette[0]); distinct-id count maps 1 -> 0.0, 2 -> 0.25,
+     * 3 -> 0.5, 4 -> 0.75, 5+ -> 1.0.
+     *
+     * @param sections resolved EnvironmentSection components; nulls skipped
+     * @return normalized environment diversity; 0.0 when nothing resolved
+     */
+    static float envScoreFromSections(java.util.List<EnvironmentSection> sections) {
+        Set<Integer> envIds = new HashSet<>(4);
+        int[][] samplesXZ = {{0, 0}, {7, 7}, {15, 15}, {0, 15}, {15, 0}};
+        if (sections != null) {
+            for (EnvironmentSection envSection : sections) {
+                if (envSection == null) continue;
+                for (int[] s : samplesXZ) {
+                    EnvironmentSection.ColumnRuns runs =
+                            new EnvironmentSection.ColumnRuns();
+                    envSection.readColumnRuns(s[0], s[1], runs);
+                    for (int r = 0; r < runs.getCount(); r++) {
+                        envIds.add(runs.getEnvironmentId(r));
+                    }
+                }
+            }
+        }
+        if (envIds.isEmpty()) return 0.0f;
+        return (float) Math.min(1.0, (envIds.size() - 1) / 4.0);
     }
 
     /**
