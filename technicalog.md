@@ -22,7 +22,7 @@ version contract:
 1. `BlockChunk.readEnvironmentRuns` + nested `EnvironmentRunCursor` were removed
    (the pre-0.7.7 engine jar already carried a [removal]-class deprecation on
    readEnvironmentRuns - javac emits "[removal] ... deprecated and marked for removal"
-   against that jar; battery receipt: census2/javac-non077.txt). Environment data now lives in the per-vertical-section
+   against that jar; battery receipt: review-folder receipts-fixcycle/census2/javac-non077.txt). Environment data now lives in the per-vertical-section
    `EnvironmentSection` component (the engine's `ChunkSystems$MigrateEnvironmentChunk`
    slices the legacy per-chunk `EnvironmentChunk` into 10 sections).
 2. `WorldChunk.getReference()`/`setReference()` were removed - the chunk no longer
@@ -64,8 +64,10 @@ version contract:
   constructs real `PlayerRef`s - the 0.8.1 ctor unconditionally builds a
   `WorldMapTracker` requiring a booted `HytaleServer` (threads + disk config),
   impossible in a bare test JVM. The poll path passes the ref only to overridden
-  seams (the sole internal deref, `pRef.getComponentConcurrent`, lives in the
-  overridden `readTeleportRecordConcurrent`), so the fixture uses an
+  seams (the production bodies of the other two seams ALSO consume the ref -
+  WorldRegistry.getWorldForPlayer derefs playerRef.getWorldUuid(); the overrides
+  must stay in place; corrected 2026-12-11 fix cycle, re-gate MINOR - the prior
+  "sole internal deref" parenthetical was false), so the fixture uses an
   Objenesis-style `Unsafe.allocateInstance` hollow ref; a static
   `Options.parse(new String[0])` mirrors the server's CLI-parse step so the
   engine statics chain (`HytaleServer -> HytaleServerConfig ->
@@ -133,9 +135,15 @@ version contract:
   Carried unproved: live-server behavior on 0.8.1, plan gates 4/5, partial-residency
   reachability at first-score time - the release tag stays gated on live play testing
   (changelog).
-- Targeted re-gate of this diff: pending (bundled authorization from the battery's
-  decision package; one re-gate, scope = the fix diff, prior majors as verify-closed
-  checklist).
+- Targeted re-gate of this diff: CONVERGED (2026-12-11, single diff-scoped
+  reviewer; closure table 12/12 CLOSED with hunk cites; self-run regression
+  15/15 + 126/126, MVN_EXIT=0; shade re-run 0/0 on the rebuilt jar; diff seal
+  re-derived d69d2821...). Report: regate-report.json in the local review
+  folder. Its two recorded issues are closed by THIS docs-only follow-up: the
+  MINOR (the false "sole internal deref" parenthetical in the fixture paragraph
+  above) and the NIT (receipts copied to review-folder receipts-fixcycle/ +
+  receipts-regate/; the census2 pointer in the root-cause section repointed).
+  No auto-loop: the re-gate is the one authorized for this diff.
 
 ## [1.3.0] - 2026-11-13
 
