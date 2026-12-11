@@ -4,7 +4,7 @@ OptiPortal is a Hytale server optimization plugin focused on reducing or elimina
 
 OptiPortal manages zones through `HOT`, `WARM`, and `COLD` cache tiers, persists useful cache state, and adapts preload behavior when the server is under pressure so chunk readiness improves without keeping everything loaded all the time. It also provides live tools for diagnostics, per-zone tuning, TTL control, backups, and hot config reloads.
 
-Built for Hytale 0.7.7 (engine build 2026.11.09-12fc46560).
+Built for Hytale 0.8.1 (server-version pin `=0.8.1`; engine revision `9f0ea13d5`).
 
 ## What It Does
 

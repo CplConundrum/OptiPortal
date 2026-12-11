@@ -481,7 +481,7 @@ public class EnhancedChunkPreloader extends ChunkPreloader {
                     .thenAcceptAsync(chunk -> {
                         if (chunk != null) {
                             cacheManager.registerOwnership(zoneId, worldName, cx, cz, chunk);
-                            scoreAndRecord(chunk, zoneId, baseKbPerChunk, worldName);
+                            scoreAndRecord(chunk, zoneId, baseKbPerChunk, worldName, world.getChunkStore());
                             // Clear failure record now that this chunk loaded successfully.
                             ConcurrentHashMap<Long, Long> wf = chunkFailureTimestamps.get(worldName);
                             if (wf != null) {
@@ -513,11 +513,14 @@ public class EnhancedChunkPreloader extends ChunkPreloader {
      * @param zoneId         Zone ID for log context (may be null)
      * @param baseKbPerChunk Base KB per chunk from config
      * @param worldName      World name for cache key
+     * @param store          The world's ChunkStore (0.8.1: explicit store
+     *                       parameter - WorldChunk carries no ref)
      */
     private void scoreAndRecord(com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk chunk,
-                                String zoneId, double baseKbPerChunk, String worldName) {
+                                String zoneId, double baseKbPerChunk, String worldName,
+                                ChunkStore store) {
         try {
-            float complexity = complexityCache.getOrComputeScore(worldName, chunk.getX(), chunk.getZ(), chunk);
+            float complexity = complexityCache.getOrComputeScore(worldName, chunk.getX(), chunk.getZ(), chunk, store);
             LOG.fine("[OptiPortal] Chunk scored: zone=" + zoneId
                     + " chunk=" + chunk.getX() + "," + chunk.getZ()
                     + " complexity=" + String.format("%.3f", complexity));

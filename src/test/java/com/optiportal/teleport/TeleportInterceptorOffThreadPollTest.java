@@ -24,6 +24,21 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class TeleportInterceptorOffThreadPollTest {
 
+    static {
+        // 0.8.1 insurance: the engine statics chain (HytaleServer ->
+        // HytaleServerConfig -> DefaultPlayerStorageProvider ->
+        // DiskPlayerStorageProvider -> Constants) reads
+        // Options.getOptionSet(), which is null unless the server's
+        // CLI-parse step has run. Mirror that step with empty args so any
+        // engine class the test JVM loads can initialize (all options
+        // false; the help/version/unknown-arg side branches are not reached).
+        try {
+            com.hypixel.hytale.server.core.Options.parse(new String[0]);
+        } catch (java.io.IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
     private final UUID uuid = UUID.randomUUID();
 
     private static FakePluginConfig cfg() {
@@ -38,7 +53,30 @@ class TeleportInterceptorOffThreadPollTest {
             cfg(), new FakeStorageBackend(), new RecordingScheduledExecutor());
 
     private void seedPlayer() {
-        interceptor.playerRefs.put(uuid, new PlayerRef(null, uuid, "name", "Display", null, null));
+        interceptor.playerRefs.put(uuid, hollowPlayerRef());
+    }
+
+    /**
+     * 0.8.1: PlayerRef's only constructor unconditionally builds a
+     * WorldMapTracker, which requires a booted HytaleServer instance
+     * (HytaleServer.get().getEventBus()) — impossible in a bare test JVM
+     * (the server constructor spawns threads and loads config from disk).
+     * Every path under test passes the ref ONLY to the overridden seams
+     * (ensureTrackedWorld / trackedWorldNameFor / readTeleportRecordConcurrent;
+     * the sole production deref of PlayerRef internals — getComponentConcurrent —
+     * lives in the last one), and all bookkeeping is keyed by the map's UUID,
+     * so a constructor-bypassed instance (all fields null) is sufficient and
+     * never touched. Objenesis-style allocation via theUnsafe.
+     */
+    private static PlayerRef hollowPlayerRef() {
+        try {
+            java.lang.reflect.Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            sun.misc.Unsafe unsafe = (sun.misc.Unsafe) f.get(null);
+            return (PlayerRef) unsafe.allocateInstance(PlayerRef.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
     }
 
     /** A1: fresh record + live world -> lastSeen updated on the scheduler thread
@@ -62,7 +100,7 @@ class TeleportInterceptorOffThreadPollTest {
     void pollDedupesSnapshotDispatchPerWorld() {
         seedPlayer();
         UUID other = UUID.randomUUID();
-        interceptor.playerRefs.put(other, new PlayerRef(null, other, "n2", "D2", null, null));
+        interceptor.playerRefs.put(other, hollowPlayerRef());
         interceptor.pollTeleportRecords();
         assertEquals(1, interceptor.dispatchCalls,
                 "2 players in 1 sentinel world = 1 dispatch (deduped)");
@@ -100,7 +138,7 @@ class TeleportInterceptorOffThreadPollTest {
     @Test
     void proximityPostCaptureRunsOffThreadAndHonoursSkipCheck() {
         UUID u2 = UUID.randomUUID();
-        interceptor.playerRefs.put(u2, new PlayerRef(null, u2, "n3", "D3", null, null));
+        interceptor.playerRefs.put(u2, hollowPlayerRef());
 
         interceptor.onProximityTransformCaptured(u2, "w", 1, 2, 3);
         assertTrue(interceptor.proximityCalls.isEmpty(),

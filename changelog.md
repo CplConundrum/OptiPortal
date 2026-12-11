@@ -2,6 +2,19 @@
 
 ---
 
+## [1.3.1] - 2026-12-11
+
+**Works with Hytale 0.8.1**
+
+- **Updated for the new game version**: this release targets Hytale 0.8.1 - if your server runs 0.8.1, this is the version you need. The mod now tells the server exactly which version it was built for, so a future server update will visibly flag the mod as outdated instead of silently running against a version it was never tested on.
+- **Same behavior, same settings, same data**: this is a compatibility port. One internal detail changed because the game reorganized where it stores environment data: the "how varied is this chunk's environment" input the mod uses to rank chunks now reads the game's new per-section environment storage (the old API was removed by the update). Scores behave the same as before.
+
+**Verified**
+
+- The full automated test suite (121 checks) passes against the real 0.8.1 server library, and the packaged mod was verified to leak no game-engine classes. Live-server play testing is the next step before a release is cut.
+
+---
+
 ## [1.3.0] - 2026-11-13
 
 **Works with the latest game**

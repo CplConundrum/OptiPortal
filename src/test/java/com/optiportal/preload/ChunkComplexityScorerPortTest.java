@@ -6,8 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.hypixel.hytale.common.collection.Flags;
-import com.hypixel.hytale.component.Ref;
-import com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.ChunkFlag;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
@@ -24,6 +22,10 @@ import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
  * stores the field and returns), so a fresh store is a valid null-safe
  * fixture. Engine-level behavior (a genuinely loaded section producing
  * ticking counts) is covered at runtime by plan gates 4/5.
+ *
+ * <p>0.8.1 port: the store is an explicit parameter (WorldChunk
+ * getReference/setReference are gone) and environment diversity reads the
+ * per-section EnvironmentSection instead of BlockChunk column runs.
  */
 class ChunkComplexityScorerPortTest {
 
@@ -38,56 +40,55 @@ class ChunkComplexityScorerPortTest {
                 "com.hypixel.hytale.logger.backend.HytaleLogManager");
     }
 
-    /** Real WorldChunk with no reference set — resolveStore() must degrade to null. */
-    private static WorldChunk newUnreferencedChunk() {
-        return new WorldChunk(new Flags<ChunkFlag>(), new BlockChunk(3, -2));
+    /** Real WorldChunk at (3, -2) — bare fixture; load() is pure field writes. */
+    private static WorldChunk newChunk(int x, int z) {
+        return new WorldChunk(new Flags<ChunkFlag>(), x, z);
     }
 
     @Test
     void scoreNullChunkIsZero() {
-        assertEquals(0.0f, ChunkComplexityScorer.score(null));
+        assertEquals(0.0f, ChunkComplexityScorer.score(null, null));
     }
 
     @Test
-    void unreferencedChunkScoresZero() {
-        // No ref → no store → all four inputs read 0 → clamped 0.0.
-        assertEquals(0.0f, ChunkComplexityScorer.score(newUnreferencedChunk()));
+    void chunkWithoutStoreScoresZero() {
+        // 0.8.1: no store → all four inputs unreadable → clamped 0.0.
+        assertEquals(0.0f, ChunkComplexityScorer.score(newChunk(3, -2), null));
     }
 
     @Test
-    void referencedEmptyChunkScoresZeroAndStaysInUnitRange() {
+    void bareStoreChunkScoresZeroAndStaysInUnitRange() {
         ChunkStore store = new ChunkStore(null);
-        WorldChunk chunk = new WorldChunk(new Flags<ChunkFlag>(), new BlockChunk(0, 0));
-        chunk.setReference(new Ref<>(store.getStore(), 7));
-        float score = ChunkComplexityScorer.score(chunk);
+        WorldChunk chunk = newChunk(0, 0);
+        float score = ChunkComplexityScorer.score(chunk, store);
         assertTrue(score >= 0.0f && score <= 1.0f, "score must stay in [0,1], got " + score);
-        // Bare store (internal Store is null until start()): the ref path NPEs
-        // inside resolveStore's try/catch → 0.0f; and on a fully empty store the
-        // zero inputs clamp the negative env term up to 0.0. Either way: 0.0.
+        // Bare store (never started()): section lookups come back empty or
+        // throw inside score()'s try/catch → 0.0f; zero inputs clamp the env
+        // term to 0.0 either way.
         assertEquals(0.0f, score, 1e-6f);
     }
 
     @Test
     void estimateRamMBNullChunkIsBaseOnly() {
         // entity term ≡ 0 in 0.7.7; a null chunk returns exactly base/1024.0.
-        assertEquals(8.0 / 1024.0, ChunkComplexityScorer.estimateRamMB(null, 8.0), 1e-9);
+        assertEquals(8.0 / 1024.0, ChunkComplexityScorer.estimateRamMB(null, null, 8.0), 1e-9);
     }
 
     @Test
-    void estimateRamMBUnreferencedChunkIsBaseOnly() {
+    void estimateRamMBChunkWithoutStoreIsBaseOnly() {
         assertEquals(8.0 / 1024.0,
-                ChunkComplexityScorer.estimateRamMB(newUnreferencedChunk(), 8.0), 1e-9);
+                ChunkComplexityScorer.estimateRamMB(newChunk(3, -2), null, 8.0), 1e-9);
     }
 
     @Test
     void cachePairIsNullSafeAndStable() {
         ChunkComplexityScorer.Cache cache = new ChunkComplexityScorer.Cache();
-        assertEquals(0.0f, cache.getOrComputeScore("w", 1, 2, null));
-        assertEquals(8.0 / 1024.0, cache.getOrComputeRam("w", 1, 2, null, 8.0), 1e-9);
+        assertEquals(0.0f, cache.getOrComputeScore("w", 1, 2, null, null));
+        assertEquals(8.0 / 1024.0, cache.getOrComputeRam("w", 1, 2, null, null, 8.0), 1e-9);
         // Second call hits the cache — same result, no NPE (the rebuilt
         // [ticking, section] pair from the 0.7.7 rework).
-        assertEquals(0.0f, cache.getOrComputeScore("w", 1, 2, null));
-        assertEquals(8.0 / 1024.0, cache.getOrComputeRam("w", 1, 2, null, 8.0), 1e-9);
+        assertEquals(0.0f, cache.getOrComputeScore("w", 1, 2, null, null));
+        assertEquals(8.0 / 1024.0, cache.getOrComputeRam("w", 1, 2, null, null, 8.0), 1e-9);
         cache.clearWorld("w");
     }
 

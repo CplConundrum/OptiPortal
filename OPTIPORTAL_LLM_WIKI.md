@@ -2,8 +2,8 @@
 
 Purpose: concise reference for LLMs, agents, and future review passes working in this repository.
 
-Last updated: 2026-11-12 (repo field + improvement-pass notes)  
-Source basis: current workspace code (v1.3.0, 0.7.7 port + 2026-11-12 improvement pass), maintained by the author
+Last updated: 2026-12-11 (Hytale 0.8.1 port — v1.3.1)  
+Source basis: current workspace code (v1.3.1, 0.8.1 port; v1.3.0 = 0.7.7 port + 2026-11-12 improvement pass), maintained by the author
 
 ---
 
@@ -18,7 +18,7 @@ Core characteristics:
 - chunk ownership and cache tiers are tracked
 - WARM / HOT / COLD zone concepts are central
 - storage and metrics are integrated into preload flows
-- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public, `main` @ v1.2.3 — pre-port baseline; the local `PreloadPlugin3` tree is v1.3.0 source of truth)
+- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public; `main` tracks this tree — v1.3.1, the 0.8.1 port)
 
 ---
 
@@ -35,6 +35,11 @@ Overall state:
 - a full improvement pass ran on 2026-11-12 (Stage 1 cache-tier fixes S1–S5, Stage 2 async-core
   fixes A1–A6, Tier 1/2 hardening, and the `async.executorThreadCount` config knob); 4 dormant
   classes were archived to `_deleted-20261112/`; see §6 "Fixed in the 2026-11-12 improvement pass"
+- Ported to Hytale 0.8.1 on 2026-12-11 (v1.3.1, gate #22 = 121/121 green against the real 0.8.1
+  jar): the env-diversity input moved from the removed `BlockChunk.readEnvironmentRuns` to the
+  per-section `EnvironmentSection.readColumnRuns`; the scorer takes the owning `ChunkStore` as an
+  explicit parameter (`WorldChunk.getReference()` removed); manifest `ServerVersion` is now an
+  exact SemverRange pin `=0.8.1` (the old date-revision shape was a legacy wildcard, never exact)
 
 Current assessment:
 

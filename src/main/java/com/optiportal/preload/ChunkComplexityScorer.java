@@ -6,22 +6,26 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 import com.hypixel.hytale.component.Ref;
-import com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk;
-import com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk.EnvironmentRunCursor;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 
 /**
  * Computes a complexity score for a loaded WorldChunk based on ticking,
  * section, height and environmental factors accessible via the Hytale API.
  * 0.7.7: entity factor dropped (EntityChunk access is destructive-only).
+ * 0.8.1: WorldChunk no longer carries its store reference - the owning
+ * ChunkStore is an explicit parameter (score / estimateRamMB). Environment
+ * diversity moved from BlockChunk column-runs to the per-section
+ * EnvironmentSection component.
  *
  * Threading: All methods are stateless and thread-safe.
  * All chunk data access is done on whatever thread this is called from.
  * Call from a CompletableFuture callback (not the world thread) is safe since
- * BlockChunk / EntityChunk reads do not require the world thread.
+ * section component reads go through getComponentConcurrent (no world-thread
+ * assertion).
  *
  * Score range: 0.0 (empty/flat) to 1.0 (dense/complex).
  */
@@ -50,13 +54,14 @@ public final class ChunkComplexityScorer {
      * Compute a complexity score for the given chunk.
      *
      * @param chunk A loaded WorldChunk (must not be null).
+     * @param store The chunk's owning ChunkStore (null degrades to 0.0 -
+     *              0.8.1: WorldChunk.getReference() is gone; the caller
+     *              supplies the store, e.g. world.getChunkStore()).
      * @return Complexity score in [0.0, 1.0]. Returns 0.0 on any access error.
      */
-    public static float score(WorldChunk chunk) {
-        if (chunk == null) return 0.0f;
+    public static float score(WorldChunk chunk, ChunkStore store) {
+        if (chunk == null || store == null) return 0.0f;
         try {
-            ChunkStore store = resolveStore(chunk);
-            if (store == null) return 0.0f;
             int cx = chunk.getX();
             int cz = chunk.getZ();
             long index = chunk.getIndex();
@@ -120,23 +125,35 @@ public final class ChunkComplexityScorer {
             }
 
             // --- Environment diversity (distinct environment IDs per sample column) ---
-            // 0.7.7: environment is stored as per-column runs; sample the 5
-            // positions and count DISTINCT IDs (diversity, not run length).
+            // 0.8.1: environment lives in the per-section EnvironmentSection
+            // component (BlockChunk's run API was removed); walk the loaded
+            // sections, sample the 5 positions, and count DISTINCT IDs
+            // (diversity, not run length).
             double envScore = 0.0;
             try {
-                BlockChunk bc = store.getChunkComponent(index, BlockChunk.getComponentType());
-                if (bc != null) {
+                java.util.List<Ref<ChunkStore>> envSectionRefs =
+                        store.getLoadedSectionReferences(cx, cz);
+                if (envSectionRefs != null) {
                     Set<Integer> envIds = new HashSet<>(4);
                     int[][] samplesXZ = {{0, 0}, {7, 7}, {15, 15}, {0, 15}, {15, 0}};
-                    for (int[] s : samplesXZ) {
-                        EnvironmentRunCursor cursor = new EnvironmentRunCursor();
-                        bc.readEnvironmentRuns(s[0], s[1], cursor);
-                        while (cursor.next()) {
-                            envIds.add(cursor.getEnvironmentId());
+                    for (Ref<ChunkStore> sectionRef : envSectionRefs) {
+                        if (sectionRef == null || !sectionRef.isValid()) continue;
+                        EnvironmentSection envSection = store.getStore().getComponentConcurrent(
+                                sectionRef, EnvironmentSection.getComponentType());
+                        if (envSection == null) continue;
+                        for (int[] s : samplesXZ) {
+                            EnvironmentSection.ColumnRuns runs =
+                                    new EnvironmentSection.ColumnRuns();
+                            envSection.readColumnRuns(s[0], s[1], runs);
+                            for (int r = 0; r < runs.getCount(); r++) {
+                                envIds.add(runs.getEnvironmentId(r));
+                            }
                         }
                     }
                     // 1 unique env → 0.0, 2 → 0.25, 3 → 0.5, 4 → 0.75, 5 → 1.0
-                    envScore = Math.min(1.0, (envIds.size() - 1) / 4.0);
+                    if (!envIds.isEmpty()) {
+                        envScore = Math.min(1.0, (envIds.size() - 1) / 4.0);
+                    }
                 }
             } catch (Exception e) {
                 LOG.fine("[OptiPortal] ChunkComplexityScorer: env sample error: " + e.getMessage());
@@ -185,15 +202,14 @@ public final class ChunkComplexityScorer {
      * Result is in MB.
      *
      * @param chunk           A loaded WorldChunk (must not be null).
+     * @param store           The chunk's owning ChunkStore (null degrades to
+     *                        base-only - 0.8.1: explicit parameter, see score()).
      * @param baseKbPerChunk  Base KB per chunk from config (bytesPerChunk / 1024.0).
      * @return Estimated RAM in MB. Returns baseKbPerChunk/1024.0 on error.
      */
-    public static double estimateRamMB(WorldChunk chunk, double baseKbPerChunk) {
-        if (chunk == null) return baseKbPerChunk / 1024.0;
+    public static double estimateRamMB(WorldChunk chunk, ChunkStore store, double baseKbPerChunk) {
+        if (chunk == null || store == null) return baseKbPerChunk / 1024.0;
         try {
-            ChunkStore store = resolveStore(chunk);
-            if (store == null) return baseKbPerChunk / 1024.0;
-
             int tickingBlocks = 0;
             int sectionCount = 0;
             java.util.List<Ref<ChunkStore>> sectionRefs =
@@ -226,20 +242,6 @@ public final class ChunkComplexityScorer {
         double estimatedKb = baseKbPerChunk + tickingBlocks * 0.5 + sectionCount * 8.0;
         return estimatedKb / 1024.0;
     }
-/**
- * 0.7.7: World no longer exposes chunk accessors — the owning ChunkStore is
- * obtained from the chunk's ECS store (root external data). Null-safe.
- */
-private static ChunkStore resolveStore(WorldChunk chunk) {
-    try {
-        Ref<ChunkStore> ref = chunk.getReference();
-        if (ref == null || !ref.isValid()) return null;
-        return ref.getStore().getExternalData();
-    } catch (Exception e) {
-        LOG.fine("[OptiPortal] ChunkComplexityScorer: store resolve error: " + e.getMessage());
-        return null;
-    }
-}
 
 /**
  * Optional result cache for ChunkComplexityScorer.score() and estimateRamMB().
@@ -261,14 +263,14 @@ public static final class Cache {
 
     /** Return cached score, or compute-and-store via ChunkComplexityScorer.score(). */
     public float getOrComputeScore(String worldName, int cx, int cz,
-                                   WorldChunk chunk) {
+                                   WorldChunk chunk, ChunkStore store) {
         ConcurrentHashMap<Long, Float> worldCache =
                 scores.computeIfAbsent(worldName, k -> new ConcurrentHashMap<>());
         long key = packChunkIndex(cx, cz);
         Float cached = worldCache.get(key);
         if (cached != null) return cached;
 
-        float computed = ChunkComplexityScorer.score(chunk);
+        float computed = ChunkComplexityScorer.score(chunk, store);
         if (worldCache.size() < MAX_ENTRIES_PER_WORLD) {
             worldCache.put(key, computed);
         }
@@ -277,7 +279,7 @@ public static final class Cache {
 
     /** Return cached RAM estimate, or compute-and-store via estimateRamMB(). */
     public double getOrComputeRam(String worldName, int cx, int cz,
-                                  WorldChunk chunk, double baseKbPerChunk) {
+                                  WorldChunk chunk, ChunkStore store, double baseKbPerChunk) {
         ConcurrentHashMap<Long, long[]> worldComponents =
                 components.computeIfAbsent(worldName, k -> new ConcurrentHashMap<>());
         long key = packChunkIndex(cx, cz);
@@ -293,7 +295,7 @@ public static final class Cache {
             tickingBlocks = 0;
             sectionCount  = 0;
             if (chunk != null) {
-                ChunkStore store = resolveStore(chunk);
+                // 0.8.1: store is an explicit parameter (WorldChunk carries no ref).
                 if (store != null) {
                     java.util.List<Ref<ChunkStore>> sectionRefs =
                             store.getLoadedSectionReferences(cx, cz);

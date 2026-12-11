@@ -6,6 +6,74 @@ mirror the version numbers in `changelog.md`.
 
 ---
 
+## [1.3.1] - 2026-12-11
+
+---
+
+### Hytale 0.8.1 compatibility port
+
+**Files:** `ChunkComplexityScorer.java`, `EnhancedChunkPreloader.java`,
+`ChunkComplexityScorerPortTest.java`, `TeleportInterceptorOffThreadPollTest.java`,
+`pom.xml`, `src/main/resources/manifest.json`
+
+**Root cause:**
+The 0.8.1 engine jar removed two APIs the mod used and settled the plugin-manifest
+version contract:
+1. `BlockChunk.readEnvironmentRuns` + nested `EnvironmentRunCursor` were removed
+   (the 0.7.7 port map's deprecation watch flagged them as the first removal
+   candidate). Environment data now lives in the per-vertical-section
+   `EnvironmentSection` component (the engine's `ChunkSystems$MigrateEnvironmentChunk`
+   slices the legacy per-chunk `EnvironmentChunk` into 10 sections).
+2. `WorldChunk.getReference()`/`setReference()` were removed - the chunk no longer
+   carries its ECS ref, so "resolve the ChunkStore from the chunk" is dead. The
+   `WorldChunk` constructor also changed from `(Flags, BlockChunk)` to
+   `(Flags<ChunkFlag>, int x, int z)`.
+3. `PluginManifest.ServerVersion` is a SemverRange (verified in BOTH 0.7.7 and
+   0.8.1: parsed by `SemverRangeCodec`; the server compares it against
+   `ManifestUtil.getVersion()` = the jar's `Implementation-Version`). The old
+   `YYYY.MM.DD-<sha>` pin shape matched `LEGACY_DATED_VERSION` and was silently
+   treated as WILDCARD - it was never an exact pin.
+
+**Fix:**
+- `ChunkComplexityScorer.score`/`estimateRamMB` take the owning `ChunkStore` as an
+  explicit parameter (null degrades to 0.0 / base-only, preserving the old
+  resolve-null semantics); `resolveStore()` deleted. The env-diversity input now
+  walks `getLoadedSectionReferences(cx, cz)` and reads
+  `EnvironmentSection.readColumnRuns` per section ref via
+  `getStore().getComponentConcurrent` (thread-safe, same shape as the BlockSection
+  ticking loop), unioning run IDs across the 5 sample columns; an `isEmpty()`
+  guard preserves the "component absent -> 0.0" semantics.
+- `EnhancedChunkPreloader.scoreAndRecord` passes `world.getChunkStore()` (a field
+  getter, already the file's off-world-thread pattern) through
+  `Cache.getOrComputeScore`/`getOrComputeRam`.
+- manifest `ServerVersion` is now the exact semver pin `=0.8.1` (probe-verified
+  against the real jar: COMPATIBLE vs server 0.8.1, INCOMPATIBLE vs everything
+  else -> warning-only, never fatal; a bare `0.8.1` is a PARSE FAILED, the `=`
+  prefix is required).
+- Test fixtures: the scorer port test was rebuilt on the new
+  `WorldChunk(Flags, int, int)` ctor (bytecode-verified fixture-safe: `load(x,z)`
+  is pure field writes). `TeleportInterceptorOffThreadPollTest` no longer
+  constructs real `PlayerRef`s - the 0.8.1 ctor unconditionally builds a
+  `WorldMapTracker` requiring a booted `HytaleServer` (threads + disk config),
+  impossible in a bare test JVM. The poll path passes the ref only to overridden
+  seams (the sole internal deref, `pRef.getComponentConcurrent`, lives in the
+  overridden `readTeleportRecordConcurrent`), so the fixture uses an
+  Objenesis-style `Unsafe.allocateInstance` hollow ref; a static
+  `Options.parse(new String[0])` mirrors the server's CLI-parse step so the
+  engine statics chain (`HytaleServer -> HytaleServerConfig ->
+  DefaultPlayerStorageProvider -> DiskPlayerStorageProvider -> Constants` reads
+  `Options.getOptionSet()`) initializes in the test JVM.
+
+**Verification:**
+- Gate #22: `mvn clean package` BUILD SUCCESS, 121/121 tests, 0 failures/errors.
+- Shade gate: 0 `org/joml/` and 0 `com/hypixel/` entries in the fat jar.
+- Manifest-pin probe: single-file `SemverProbe` run against the 0.8.1 jar
+  (`=0.8.1` -> COMPATIBLE vs 0.8.1; bare `0.8.1` -> PARSE FAILED, as documented).
+- Full compile census against the new jar: 8 errors, all in one file
+  (`ChunkComplexityScorer.java`), all resolved by this port; the rest of the 0.7.7
+  API surface (ChunkGrid accessors, `Store.getComponentConcurrent`,
+  `HeightmapColumn`, `BlockSection`, `HytaleLogManager`, org/joml x140) is intact.
+
 ## [1.3.0] - 2026-11-13
 
 ---
