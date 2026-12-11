@@ -11,7 +11,7 @@
 
 **Verified**
 
-- The full automated test suite (126 checks) passes against the real 0.8.1 server library, and the packaged mod was verified to leak no game-engine classes. Live-server play testing is the next step before a release is cut.
+- The full automated test suite (126 checks) passes against the real 0.8.1 server library, and the packaged mod was verified to leak no game-engine classes. Live-server play testing passed before this release was cut: on 2026-12-11 a player joined the running server, used a portal, and the mod detected and confirmed it live with no problems.
 
 ---
 

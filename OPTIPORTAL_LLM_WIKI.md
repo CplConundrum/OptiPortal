@@ -18,7 +18,7 @@ Core characteristics:
 - chunk ownership and cache tiers are tracked
 - WARM / HOT / COLD zone concepts are central
 - storage and metrics are integrated into preload flows
-- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public; `main` @ 508b25d — the pre-port baseline; this tree carries v1.3.1 + the 2026-12-11 fix cycle, pending push)
+- canonical git repo: `https://github.com/CplConundrum/OptiPortal` (public; **v1.3.1 released 2026-12-11** — tag on `3312929` = the staged jar's build commit; `main` carries the port + fix cycle + docs follow-up, pushed)
 
 ---
 
